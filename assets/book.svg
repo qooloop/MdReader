@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>MdReader</title>
+  <defs>
+    <linearGradient id="cover" x1="13" y1="3" x2="117" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3558bd"/>
+      <stop offset="1" stop-color="#172961"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="64" y1="4" x2="64" y2="124" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#90abff" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#112154" stop-opacity=".28"/>
+    </linearGradient>
+    <linearGradient id="left" x1="23" y1="31" x2="58" y2="94" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#c2d4ff"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="54" y1="39" x2="41" y2="76" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f8faff"/>
+      <stop offset="1" stop-color="#8baefa"/>
+    </linearGradient>
+    <linearGradient id="right" x1="74" y1="83" x2="104" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6ad5ee"/>
+      <stop offset="1" stop-color="#abf8e7"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="81" y1="65" x2="104" y2="88" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#54badb"/>
+      <stop offset="1" stop-color="#9cecdf"/>
+    </linearGradient>
+    <linearGradient id="pages">
+      <stop stop-color="#a8beff"/>
+      <stop offset="1" stop-color="#79e6df"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#cover)"/>
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
+  <!-- The M folds toward the spine and forms the left leaf. -->
+  <path fill="url(#left)" d="M19 32.7c4.7-1.2 9.5-1.3 14.1 .1l9.6 20.8 8.1-14.8c4 1.9 7.7 4 11.2 6.6v47.8c-3.6-2.4-7.1-4.4-11.3-5.8V59.6l-8 15.1-12.1-21v30.8c-3.9-.7-7.7-.7-11.6-.1Z"/>
+  <path fill="url(#fold)" d="m42.7 53.6 8.1-14.8c4 1.9 7.7 4 11.2 6.6l-11.3 14.2-8 15.1Z"/>
+  <!-- The R's upright is the spine and its sweeping leg turns the right leaf. -->
+  <path fill="url(#leaf)" d="m88.5 59.9 21.3 24.8c-4.9-.9-9.3-.9-14-.3L78.3 65.3Z"/>
+  <path fill="url(#right)" d="M66 45.4c3.8-3 7.8-5.3 11.5-7.1v49.2c-4.2 1.4-8 3.4-11.5 5.7Z"/>
+  <path fill="url(#right)" d="M68 44c7.4-5.7 18.4-12.1 28.7-12.1 8.5 0 13.7 5.6 13.7 14.2 0 11.4-7.3 18.2-17.7 22l-17 6.2V63.2l14.9-5.6c5.9-2.2 8.8-5.5 8.8-10.2 0-3.8-2.6-5.6-6.7-5-6.3 .9-13.5 4.6-19.8 9.1Z"/>
+  <path d="M20 92.4c14.7-2.5 29.7 1.1 41.2 9.3 1.7 1.2 3.9 1.2 5.6 0 11.5-8.2 26.5-11.8 41.2-9.3" fill="none" stroke="url(#pages)" stroke-opacity=".8" stroke-width="3.8" stroke-linecap="round"/>
+</svg>

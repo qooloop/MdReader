@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="read" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MdReader</title>
+  <link rel="icon" href="icon.png" type="image/png">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="katex.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="toolbar" id="titlebar">
+    <div class="identity">
+      <button id="outline-button" data-icon="outline" title="显示目录" aria-label="显示目录" aria-controls="outline" aria-expanded="false" disabled></button>
+      <div class="toolbar-popover">
+        <button id="file-button" data-icon="sheet" type="button" title="文件" aria-label="文件" aria-controls="file-menu" aria-expanded="false"></button>
+        <div id="file-menu" class="toolbar-menu" hidden>
+          <button id="new" data-icon="new" type="button"><span>新建</span><kbd>Ctrl+N</kbd></button>
+          <button id="open" data-icon="open" type="button"><span>打开</span><kbd>Ctrl+O</kbd></button>
+          <button id="save" data-icon="save" type="button" disabled><span>保存</span><kbd>Ctrl+S</kbd></button>
+          <button id="save-as" data-icon="save" type="button" disabled><span>另存为</span><kbd>Ctrl+Shift+S</kbd></button>
+        </div>
+      </div>
+    </div>
+    <div id="tabbar" class="tabbar" hidden>
+      <button id="tabs-left" class="tab-scroll" type="button" data-icon="left" title="向左翻一页" aria-label="向左翻一页" hidden></button>
+      <div id="tabs" class="scroll" role="tablist" aria-label="打开的文档"></div>
+      <button id="tabs-right" class="tab-scroll" type="button" data-icon="right" title="向右翻一页" aria-label="向右翻一页" hidden></button>
+      <button id="tab-options" data-icon="more" type="button" title="标签页操作" aria-label="标签页操作" aria-controls="tab-menu" aria-expanded="false"></button>
+    </div>
+    <div class="toolbar-end">
+      <div class="toolbar-popover">
+        <button id="view-button" data-icon="read" class="view-button" type="button" aria-label="视图：阅读" aria-controls="view-menu" aria-expanded="false" title="视图模式">
+          <span id="view-label">阅读</span><span data-icon="down" class="chevron" aria-hidden="true"></span>
+        </button>
+        <div id="view-menu" class="toolbar-menu" hidden>
+          <button data-mode="read" data-icon="read" aria-pressed="true" type="button">阅读</button>
+          <button data-mode="split" data-icon="split" aria-pressed="false" type="button">分栏</button>
+          <button data-mode="edit" data-icon="edit" aria-pressed="false" type="button">编辑</button>
+        </div>
+      </div>
+      <button id="theme-button" data-icon="sun" type="button" aria-label="切换到深色" title="切换到深色"></button>
+      <span class="title-rule" aria-hidden="true"></span>
+      <div class="window-actions" role="group" aria-label="窗口控制">
+        <button id="window-minimize" data-icon="minimize" title="最小化" aria-label="最小化" disabled></button>
+        <button id="window-maximize" data-icon="maximize" title="最大化" aria-label="最大化" disabled></button>
+        <button id="window-close" data-icon="close" title="关闭 (Alt+F4)" aria-label="关闭窗口" disabled></button>
+      </div>
+    </div>
+  </header>
+  <div id="tab-menu" class="tab-menu" hidden>
+    <button type="button" data-close-tabs="one">关闭此标签页</button>
+    <button type="button" data-close-tabs="others">关闭其他标签页</button>
+    <button type="button" data-close-tabs="right">关闭右侧标签页</button>
+    <button type="button" data-close-tabs="all">关闭全部标签页</button>
+  </div>
+  <div id="format" class="format" role="group" aria-label="Markdown 格式" hidden>
+    <button id="format-save" data-icon="save" title="保存 (Ctrl+S)" type="button" disabled>保存</button>
+  </div>
+  <main id="workspace" class="workspace">
+    <aside id="outline" aria-label="文档目录" hidden>
+      <div class="outline-title">目录</div>
+      <nav id="outline-list" class="scroll" tabindex="0" aria-label="标题列表"></nav>
+    </aside>
+    <div id="empty" class="empty">
+      <span data-icon="sheet" aria-hidden="true"></span>
+      <button id="empty-open" class="primary">打开 Markdown 文件</button>
+      <span class="empty-hint">或将 .md、.markdown 文件拖到窗口中</span>
+      <kbd>Ctrl+O</kbd>
+    </div>
+    <div id="panes" class="panes" role="tabpanel" aria-label="当前文档" hidden>
+      <div id="editor" aria-label="Markdown 源码" hidden></div>
+      <div id="separator" role="separator" tabindex="0" aria-label="调整源码和预览比例" aria-controls="editor preview" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" title="拖动调整，双击恢复均分" hidden></div>
+      <div id="preview" class="scroll" tabindex="0" aria-label="文档预览"><article class="doc" id="article"></article></div>
+    </div>
+    <div class="drop-indicator" aria-hidden="true"><span>松开以打开 Markdown 文件</span></div>
+  </main>
+  <footer class="status-bar">
+    <span id="status" role="status" aria-live="polite"></span>
+    <span><span id="position"></span><kbd>F2</kbd> 切换模式</span>
+  </footer>
+  <dialog id="prompt" aria-labelledby="prompt-title">
+    <h2 id="prompt-title"></h2>
+    <p id="prompt-text"></p>
+    <form method="dialog" id="prompt-actions"></form>
+  </dialog>
+</body>
+</html>

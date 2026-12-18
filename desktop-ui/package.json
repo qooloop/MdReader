@@ -1,0 +1,21 @@
+{
+  "name": "mdreader-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test src/*.test.js"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/state": "6.7.6",
+    "codemirror": "6.0.2",
+    "katex": "0.18.10",
+    "mermaid": "12.4.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.4"
+  }
+}

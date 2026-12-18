@@ -1,0 +1,13 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "MdReader",
+  "outputfilename": "MdReader",
+  "frontend:dir": "desktop-ui",
+  "frontend:install": "npm ci --ignore-scripts",
+  "frontend:build": "npm run build",
+  "info": {
+    "companyName": "MdReader",
+    "productName": "MdReader",
+    "productVersion": "0.1.0"
+  }
+}

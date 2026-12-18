@@ -1,0 +1,7 @@
+/.cache/
+/build/bin/
+/desktop-ui/dist/
+/desktop-ui/dist.zip
+/desktop-ui/node_modules/
+/desktop-ui/package.json.md5
+/desktop-ui/wailsjs/
