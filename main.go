@@ -31,7 +31,7 @@ func main() {
 	err = wails.Run(&options.App{
 		Title: "MdReader", Width: 1200, Height: 820, MinWidth: 480, MinHeight: 460,
 		Frameless:   true,
-		AssetServer: &assetserver.Options{Assets: files, Middleware: contentPolicy},
+		AssetServer: &assetserver.Options{Assets: files, Middleware: contentPolicy, Handler: http.HandlerFunc(app.serveDocumentImage)},
 		Windows:     &windows.Options{Theme: windows.SystemDefault, DisableWindowIcon: false},
 		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
 		OnStartup: func(ctx context.Context) {

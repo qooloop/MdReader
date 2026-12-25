@@ -1,12 +1,7 @@
-import { EditorView, basicSetup } from 'codemirror';
-import { EditorState } from '@codemirror/state';
-import { isolateHistory, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
-import { markdown } from '@codemirror/lang-markdown';
-import { attachDiagrams } from './diagrams.js';
 import { formatChange } from './format.js';
 import { installFormatToolbar } from './format-toolbar.js';
 import { installScrollbars, installSeparator } from './layout.js';
-import { renderMath } from './math.js';
+import { createPreview } from './preview.js';
 import { installAppearance } from './appearance.js';
 import { installAbout } from './about.js';
 
@@ -70,10 +65,12 @@ function icon(name) {
 }
 
 for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon));
+const documentPreview = createPreview(article, preview, root.dataset.theme);
 installAppearance(root, $('theme-button'), paths, () => {
   closeToolbarMenus();
-  invalidate();
+  documentPreview.setTheme(root.dataset.theme);
 });
+documentPreview.setTheme(root.dataset.theme);
 const resize = installSeparator($('separator'), $('panes'));
 new ResizeObserver(resize).observe($('panes'));
 installScrollbars();
@@ -83,10 +80,11 @@ const tabs = new Map();
 let mode = 'read';
 let lastEdit = 'edit';
 let visitedEditor = false;
-let clock = 0;
-let rendered = 0;
+let revision = 0;
 let headings = [];
-let outlineKey = '';
+let outlinedHeadings;
+let outlineButtons = new Map();
+let highlightedHeading;
 let previewTimer;
 let pendingLine;
 let pendingScroll;
@@ -95,46 +93,51 @@ let draining = false;
 let drainRequested = false;
 let message = '';
 let error = false;
-let composedChange = false;
 let job;
-let disposePreview;
+let editorModule;
+let editor;
+let editorTab;
 let view;
+let modeRequest = 0;
+const previewCache = new Map();
 
-const extensions = [
-  basicSetup, markdown(), EditorView.contentAttributes.of({ 'aria-label': 'Markdown 源码', spellcheck: 'false' }),
-  EditorView.updateListener.of((update) => {
-    if (update.docChanged) {
-      if (update.view.composing) composedChange = true;
-      else invalidate();
-      visualStatus();
-    } else if (update.selectionSet && mode === 'edit') activeHeading();
-    if (update.selectionSet) visualStatus();
-  }),
-  EditorView.domEventHandlers({
-    compositionend: () => {
-      if (composedChange) {
-        composedChange = false;
-        invalidate();
-      }
-    },
-  }),
-];
-
-function editorState(doc) {
-  return EditorState.create({ doc, extensions });
+function editorUpdated(update) {
+  if (update.docChanged && editorTab) {
+    editorTab.editorState = update.state;
+    editorTab.unsaved = !update.state.doc.eq(editorTab.savedText);
+    editorTab.changes = editorTab.changes?.compose(update.changes) ?? update.changes;
+    editorTab.needsPreview = true;
+    if (!update.view.composing) invalidate();
+  }
+  if (update.selectionSet && mode === 'edit') activeHeading();
+  if (update.docChanged || update.selectionSet) visualStatus();
 }
-view = new EditorView({ parent: $('editor'), state: editorState('') });
+
+function mountEditor(tab, restoreScroll = false) {
+  if (editorTab === tab && view.state === tab.editorState) return;
+  if (!tab.editorState) {
+    tab.editorState = editor.state(tab.doc.text);
+    tab.savedText = tab.editorState.doc;
+  }
+  editorTab = tab;
+  view.setState(tab.editorState);
+  if (restoreScroll && tab.sourceScroll) {
+    view.requestMeasure({ read: () => tab.sourceScroll, write: (scroll) => {
+      if (editorTab === tab && scroll) view.scrollDOM.scrollTo(scroll);
+    } });
+  }
+}
 
 const draft = () => view.state.doc.toString();
-const tabText = (tab) => tab.doc.id === current?.id ? draft() : tab.editorState.doc.toString();
-const dirty = (tab = tabs.get(current?.id)) => Boolean(tab && tabText(tab) !== tab.doc.text);
+const tabText = (tab) => tab.editorState?.doc.toString() ?? tab.doc.text;
+const dirty = (tab = tabs.get(current?.id)) => Boolean(tab?.unsaved);
 const caretLine = () => view.state.doc.lineAt(view.state.selection.main.head);
 const formatting = installFormatToolbar(format, {
   icon,
-  allow: () => !view.composing,
+  allow: () => view && !view.composing,
   run: (command) => {
     if (command === 'undo' || command === 'redo') {
-      (command === 'undo' ? undo : redo)(view);
+      editor[command]();
       applyFormat(null);
     } else {
       const { from, to } = view.state.selection.main;
@@ -148,7 +151,7 @@ const formatting = installFormatToolbar(format, {
 });
 
 function applyFormat(change) {
-  if (change) view.dispatch({ ...change, scrollIntoView: true, annotations: isolateHistory.of('full'), userEvent: 'input.format' });
+  if (change) editor.format(change);
   formatting.close();
   view.focus();
 }
@@ -160,14 +163,17 @@ function visualStatus() {
   $('save').disabled = !unsaved || busy;
   if (current && !current.path && !busy) $('save').disabled = false;
   $('format-save').disabled = $('save').disabled;
-  formatting.update({ undo: undoDepth(view.state) === 0, redo: redoDepth(view.state) === 0, clear: view.state.selection.main.empty });
+  if (editorTab === active && active && mode !== 'read') formatting.update(editor.status());
   $('save-as').disabled = !current || busy;
   $('status').textContent = message || (current ? (unsaved ? '未保存' : '已保存') : '');
   $('status').title = $('status').textContent;
   $('status').toggleAttribute('data-error', error);
-  const line = caretLine();
-  $('position').textContent = current && mode !== 'read'
-    ? `行 ${line.number}，列 ${[...view.state.sliceDoc(line.from, view.state.selection.main.head)].length + 1}　·　${current.format}` : '';
+  if (current && mode !== 'read' && editorTab === active) {
+    const line = caretLine();
+    let column = 1;
+    for (const character of view.state.sliceDoc(line.from, view.state.selection.main.head)) column++;
+    $('position').textContent = `行 ${line.number}，列 ${column}　·　${current.format}`;
+  } else $('position').textContent = '';
 }
 
 function feedback(text = '', isError = false) {
@@ -183,106 +189,153 @@ function errorText(reason) {
 function invalidate() {
   if (!current) return;
   if (message && error) feedback();
-  clock++;
   clearTimeout(previewTimer);
-  previewTimer = setTimeout(renderNow, 200);
+  previewTimer = undefined;
+  if (mode !== 'edit' || !outline.hidden) previewTimer = setTimeout(() => {
+    previewTimer = undefined;
+    renderNow();
+  }, 200);
 }
 
 function previewLine() {
   const selected = window.getSelection();
   if (selected && !selected.isCollapsed) {
-    const el = selected.anchorNode?.parentElement?.closest('[data-line]');
-    if (el && article.contains(el)) return Number(el.dataset.line);
+    const line = documentPreview.sourceLine(selected.anchorNode?.parentElement);
+    if (line) return line;
   }
-  const top = preview.getBoundingClientRect().top;
-  const first = [...article.children].find((node) => node.getBoundingClientRect().bottom > top + 6);
-  return first ? Number(first.dataset.line) : null;
+  return documentPreview.lineAtViewport(6);
 }
 
 function jumpPreview(line, id) {
-  if (!line || preview.hidden) return;
-  let target = id && document.getElementById(id);
-  if (!target) {
-    for (const block of article.children) {
-      if (Number(block.dataset.line) > line) break;
-      target = block;
-    }
-  }
-  if (target) preview.scrollTop += target.getBoundingClientRect().top - preview.getBoundingClientRect().top - 18;
+  documentPreview.jump(line, id);
 }
 
 function jumpEditor(line, select) {
-  if (!line || $('editor').hidden) return;
-  const at = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines))).from;
-  view.dispatch({
-    selection: select ? { anchor: at } : undefined,
-    effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: 19 }),
-  });
+  if (line && !$('editor').hidden) editor.jump(line, select);
 }
 
-function watchImages(id, revision, valid) {
-  const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      const image = entry.target;
-      observer.unobserve(image);
-      api().ReadImage(id, revision, image.dataset.image).then((src) => {
-        if (valid() && image.isConnected) image.src = src;
-      }).catch(() => {
-        if (!valid() || !image.isConnected) return;
-        const text = document.createElement('span');
-        text.className = 'image-missing';
-        text.textContent = image.alt ? '图片未加载：' + image.alt : '图片未加载';
-        image.replaceWith(text);
-      });
-    }
-  }, { root: preview, rootMargin: '220px' });
-  for (const image of article.querySelectorAll('img[data-image]')) {
-    image.closest('.md-block')?.classList.add('image-scroll');
-    observer.observe(image);
+const blockSize = (block) => 48 + block.html.length * 2;
+const blocksSize = (blocks) => blocks.reduce((size, block) => size + blockSize(block), 0);
+
+function rememberPreview(tab) {
+  previewCache.delete(tab);
+  previewCache.set(tab, tab.preview.size);
+  let bytes = [...previewCache.values()].reduce((sum, size) => sum + size, 0);
+  for (const [old, size] of previewCache) {
+    if (previewCache.size <= 6 && bytes <= 8 * 1024 * 1024) break;
+    if (old.doc.id === current?.id) continue;
+    previewCache.delete(old);
+    old.preview = null;
+    old.changes = null;
+    old.needsSnapshot = true;
+    bytes -= size;
   }
-  return () => observer.disconnect();
+}
+
+function forgetPreview(tab) {
+  previewCache.delete(tab);
+  tab.preview = null;
+  tab.changes = null;
+  tab.needsSnapshot = true;
+  tab.needsPreview = true;
+  tab.previewEpoch++;
+}
+
+function displayHeadings(list) {
+  headings = list;
+  populateOutline();
+  activeHeading();
 }
 
 async function renderNow() {
-  if (!current || view.composing || rendered === clock || job?.revision === clock) return;
-  clearTimeout(previewTimer);
-  const id = current.id;
-  const revision = clock;
-  const theme = root.dataset.theme;
-  const valid = () => current?.id === id && clock === revision;
-  const state = { revision };
-  job = state;
+  const tab = tabs.get(current?.id);
+  if (!tab || (mode === 'edit' && outline.hidden) || view?.composing || job || (tab.preview && !tab.needsPreview)) return;
+  const id = tab.doc.id;
+  const nextRevision = ++revision;
+  const epoch = tab.previewEpoch;
+  const previous = tab.preview;
+  const draftState = tab.editorState?.doc;
+  const request = { base: previous?.revision ?? 0 };
+  if ((previous && tab.needsSnapshot) || (!previous && dirty(tab))) request.text = draftState?.toString() ?? tab.doc.text;
+  else if (previous && tab.changes) {
+    request.changes = [];
+    tab.changes.iterChanges((from, to, _start, _end, insert) => {
+      request.changes.push({ from, to, insert: insert.toString() });
+    });
+  }
+  tab.changes = null;
+  tab.needsSnapshot = tab.needsPreview = false;
+  job = tab;
+  const valid = () => tabs.get(id) === tab && tab.previewEpoch === epoch;
   try {
-    const result = await api().RenderMarkdown(id, revision, draft());
+    let result = await api().RenderMarkdown(id, nextRevision, request);
+    if (result.retry && valid()) {
+      result = await api().RenderMarkdown(id, nextRevision, {
+        base: 0, text: draftState?.toString() ?? tab.doc.text,
+      });
+    }
     if (!valid()) return;
-    disposePreview?.();
-    const previousTop = preview.scrollTop;
-    article.innerHTML = result.html;
-    headings = result.headings;
-    rendered = revision;
-    for (const node of article.querySelectorAll('pre:not(:has(.language-mermaid)), .table-scroll')) node.tabIndex = 0;
-    for (const node of article.querySelectorAll('input[type="checkbox"]')) node.disabled = true;
-    const closeDiagrams = attachDiagrams(article, preview, theme, valid);
-    const closeImages = watchImages(id, revision, valid);
-    renderMath(article, valid);
-    disposePreview = () => { closeDiagrams(); closeImages(); };
-    preview.scrollTop = pendingScroll?.top ?? previousTop;
-    if (pendingScroll) preview.scrollLeft = pendingScroll.left;
-    pendingScroll = null;
-    if (pendingLine && !preview.hidden) jumpPreview(pendingLine);
-    pendingLine = null;
-    populateOutline();
-    activeHeading();
+    const added = result.blocks ?? [];
+    let blocks = added;
+    let size = blocksSize(added);
+    if (!result.reset) {
+      blocks = previous.blocks;
+      size += previous.size;
+      for (let i = result.from; i < result.from + result.remove; i++) size -= blockSize(blocks[i]);
+      if (result.remove === added.length) {
+        added.forEach((block, index) => { blocks[result.from + index] = block; });
+      } else blocks = blocks.slice(0, result.from).concat(added, blocks.slice(result.from + result.remove));
+      if (result.shift) {
+        for (let i = result.from + added.length; i < blocks.length; i++) blocks[i].line += result.shift;
+      }
+    }
+    tab.preview = {
+      revision: nextRevision, version: result.imageVersion, blocks, size,
+      headings: result.headings ?? previous?.headings ?? [],
+    };
+    rememberPreview(tab);
+    if (current?.id === id) {
+      if (result.reset) {
+        const scroll = pendingScroll ?? documentPreview.captureScroll();
+        documentPreview.show(id, result.imageVersion, blocks);
+        if (!preview.hidden) documentPreview.restoreScroll(scroll);
+        else pendingScroll = scroll;
+      } else documentPreview.patch(result.from, result.remove, added);
+      if (!preview.hidden) pendingScroll = null;
+      if (pendingLine && !preview.hidden) jumpPreview(pendingLine);
+      pendingLine = null;
+      displayHeadings(tab.preview.headings);
+    }
   } catch (reason) {
-    if (valid()) feedback(errorText(reason), true);
+    if (valid()) {
+      tab.needsSnapshot = true;
+      if (current?.id === id) feedback(errorText(reason), true);
+    }
   } finally {
-    if (job === state) job = null;
+    job = null;
+    const active = tabs.get(current?.id);
+    if (!previewTimer && (active !== tab || active?.needsPreview)) renderNow();
   }
 }
 
-function setMode(next) {
-  if (!current || mode === next || view.composing) return;
+async function setMode(next) {
+  const request = ++modeRequest;
+  const tab = tabs.get(current?.id);
+  if (!tab || mode === next || view?.composing) return;
+  if (next !== 'read' && !editor) {
+    try {
+      const module = await (editorModule ??= import('./editor.js'));
+      if (request !== modeRequest || tabs.get(current?.id) !== tab) return;
+      editor ??= module.createEditor($('editor'), editorUpdated, () => {
+        if (editorTab?.needsPreview) invalidate();
+      });
+      view = editor.view;
+    } catch (reason) {
+      editorModule = null;
+      feedback(errorText(reason), true);
+      return;
+    }
+  }
   formatting.close();
   const previous = mode;
   rememberTab();
@@ -291,13 +344,18 @@ function setMode(next) {
   if (mode !== 'read') lastEdit = mode;
   refreshMode();
   if (mode !== 'read') {
+    mountEditor(tab, previous === 'read');
     view.requestMeasure();
     view.focus();
     if (previous === 'read') jumpEditor(line, !visitedEditor);
     visitedEditor = true;
   } else preview.focus({ preventScroll: true });
   if (previous === 'edit' || mode === 'read') {
-    if (rendered !== clock) pendingLine = line;
+    if (pendingScroll && !preview.hidden) {
+      documentPreview.restoreScroll(pendingScroll);
+      pendingScroll = null;
+    }
+    if (!tab.preview || tab.needsPreview || job === tab) pendingLine = line;
     else jumpPreview(line);
   }
   renderNow();
@@ -323,14 +381,14 @@ function refreshMode() {
 function rememberTab() {
   const tab = tabs.get(current?.id);
   if (!tab) return;
-  tab.editorState = view.state;
+  if (editorTab === tab) tab.editorState = view.state;
   tab.mode = mode;
   tab.lastEdit = lastEdit;
   tab.visited = visitedEditor;
   if (mode !== 'read') {
     tab.sourceScroll = { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft };
   }
-  if (mode !== 'edit' && !pendingScroll) tab.previewScroll = { top: preview.scrollTop, left: preview.scrollLeft };
+  if (mode !== 'edit' && !pendingScroll) tab.previewScroll = documentPreview.captureScroll();
 }
 
 function updateTabTitle(tab) {
@@ -354,6 +412,9 @@ function selectTab(id, fromTab = false, reset = false) {
   }
   const opensWorkspace = !current && Boolean(tab);
   if (!reset) rememberTab();
+  modeRequest++;
+  clearTimeout(previewTimer);
+  previewTimer = undefined;
   formatting.close();
   closeTabMenu();
   current = tab?.doc;
@@ -379,23 +440,28 @@ function selectTab(id, fromTab = false, reset = false) {
     $('panes').setAttribute('aria-labelledby', tab.button.id);
     updateTabTitle(tab);
   }
-  view.setState(tab?.editorState || editorState(''));
-  if (tab && mode !== 'read') {
-    const scroll = tab.sourceScroll;
-    view.requestMeasure({ read: () => scroll, write: (value) => {
-      if (current?.id === id && value) view.scrollDOM.scrollTo(value);
-    } });
+  if (view) {
+    if (tab && mode !== 'read') mountEditor(tab, true);
+    else if (editorTab) {
+      editorTab = undefined;
+      view.setState(editor.empty);
+    }
   }
   preview.scrollTop = 0;
+  preview.scrollLeft = 0;
   pendingLine = null;
   pendingScroll = tab?.previewScroll || null;
-  headings = [];
-  outlineKey = '';
+  const cached = tab?.preview;
+  documentPreview.show(id, cached?.version, cached?.blocks ?? []);
+  if (cached) {
+    rememberPreview(tab);
+    if (pendingScroll && !preview.hidden) {
+      documentPreview.restoreScroll(pendingScroll);
+      pendingScroll = null;
+    }
+  }
+  displayHeadings(cached?.headings ?? []);
   if (opensWorkspace) toggleOutline(true, false);
-  disposePreview?.();
-  disposePreview = undefined;
-  article.replaceChildren();
-  clock++;
   feedback();
   renderNow();
   if (tab) {
@@ -404,7 +470,7 @@ function selectTab(id, fromTab = false, reset = false) {
   }
 }
 
-function adopt(doc) {
+function adopt(doc, activate = true) {
   if (!doc) return;
   if (!tabs.has(doc.id)) {
     const node = document.createElement('div');
@@ -428,7 +494,7 @@ function adopt(doc) {
     close.title = '关闭标签页';
     close.append(icon('close'));
     node.append(button, close);
-    const tab = { doc, node, button, close, dirty: indicator, name, editorState: editorState(doc.text), mode: 'read' };
+    const tab = { doc, node, button, close, dirty: indicator, name, mode: 'read', previewEpoch: 0 };
     tabs.set(doc.id, tab);
     updateTabTitle(tab);
     $('tabs').append(node);
@@ -444,8 +510,10 @@ function adopt(doc) {
       if (!busy) openTabMenu(doc.id, event.clientX, event.clientY);
     });
   }
-  selectTab(doc.id);
-  if (mode === 'read') preview.focus({ preventScroll: true, focusVisible: false });
+  if (activate) {
+    selectTab(doc.id);
+    if (mode === 'read') preview.focus({ preventScroll: true, focusVisible: false });
+  }
 }
 
 function toggleOutline(show, focus) {
@@ -456,15 +524,16 @@ function toggleOutline(show, focus) {
   if (show) {
     populateOutline();
     activeHeading();
+    if (mode === 'edit') renderNow();
     if (focus) $('outline-list').focus();
   } else if (focus) $('outline-button').focus();
 }
 
 function populateOutline() {
-  if (outline.hidden) return;
-  const key = JSON.stringify(headings);
-  if (key === outlineKey) return;
-  outlineKey = key;
+  if (outline.hidden || headings === outlinedHeadings) return;
+  outlinedHeadings = headings;
+  outlineButtons = new Map();
+  highlightedHeading = undefined;
   const listing = $('outline-list');
   const previous = document.activeElement?.dataset.heading;
   const fragment = document.createDocumentFragment();
@@ -478,6 +547,7 @@ function populateOutline() {
     button.textContent = heading.label || '空标题';
     button.title = button.textContent;
     button.dataset.heading = heading.id;
+    outlineButtons.set(heading.id, button);
     button.style.setProperty('--depth', heading.level - 1);
     button.addEventListener('click', () => {
       jumpEditor(heading.line, true);
@@ -492,21 +562,26 @@ function populateOutline() {
     fragment.append(button);
   }
   listing.replaceChildren(fragment);
-  if (previous) [...listing.children].find((node) => node.dataset.heading === previous)?.focus();
+  if (previous) outlineButtons.get(previous)?.focus();
 }
 
 function activeHeading(id) {
   if (outline.hidden) return;
-  if (!id && mode === 'edit') {
-    id = headings.findLast((item) => item.line <= caretLine().number)?.id;
-  } else if (!id) {
-    const top = preview.getBoundingClientRect().top;
-    id = headings.findLast((item) => document.getElementById(item.id)?.getBoundingClientRect().top <= top + 38)?.id;
+  if (!id && headings.length) {
+    const line = mode === 'edit' && editorTab ? caretLine().number : documentPreview.lineAtViewport(38);
+    let low = 0;
+    let high = headings.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (headings[mid].line <= line) low = mid + 1;
+      else high = mid;
+    }
+    id = headings[low - 1]?.id;
   }
-  for (const button of $('outline-list').querySelectorAll('button')) {
-    if (id === button.dataset.heading) button.setAttribute('aria-current', 'location');
-    else button.removeAttribute('aria-current');
-  }
+  if (id === highlightedHeading) return;
+  outlineButtons.get(highlightedHeading)?.removeAttribute('aria-current');
+  outlineButtons.get(id)?.setAttribute('aria-current', 'location');
+  highlightedHeading = id;
 }
 
 function prompt(title, body, choices) {
@@ -528,6 +603,7 @@ function prompt(title, body, choices) {
 async function save(copy = false, tab = tabs.get(current?.id)) {
   if (!tab || (!copy && tab.doc.path && !dirty(tab))) return true;
   const text = tabText(tab);
+  const savingText = tab.editorState?.doc;
   try {
     const result = await api().SaveDocument(tab.doc.id, text, copy);
     if (result.conflict) {
@@ -537,7 +613,10 @@ async function save(copy = false, tab = tabs.get(current?.id)) {
       if (choice === 'copy') return save(true, tab);
       if (choice === 'reload') {
         tab.doc = await api().Reload(tab.doc.id);
-        tab.editorState = editorState(tab.doc.text);
+        tab.editorState = undefined;
+        tab.savedText = undefined;
+        tab.unsaved = false;
+        forgetPreview(tab);
         tab.sourceScroll = tab.previewScroll = null;
         if (current?.id === tab.doc.id) selectTab(tab.doc.id, false, true);
         else updateTabTitle(tab);
@@ -549,6 +628,9 @@ async function save(copy = false, tab = tabs.get(current?.id)) {
     const pathChanged = tab.doc.path !== result.document.path;
     const formatChanged = tab.doc.format !== result.document.format;
     tab.doc = result.document;
+    tab.savedText = savingText ?? tab.savedText;
+    tab.unsaved = Boolean(tab.savedText && !tab.editorState.doc.eq(tab.savedText));
+    if (pathChanged) forgetPreview(tab);
     if (current?.id === tab.doc.id) {
       current = tab.doc;
       if (pathChanged) invalidate();
@@ -580,6 +662,7 @@ async function closeTabs(ids) {
   await api().CloseDocuments(selected.map((tab) => tab.doc.id));
   for (const tab of selected) {
     tab.node.remove();
+    previewCache.delete(tab);
     tabs.delete(tab.doc.id);
   }
   if (!tabs.has(active)) {
@@ -613,15 +696,23 @@ async function drain() {
   try {
     await perform(async () => {
       let issue;
+      let openId;
       do {
         drainRequested = false;
         for (;;) {
           const result = await api().OpenIncoming();
           if (!result) break;
-          if (result.document) adopt(result.document);
+          if (result.document) {
+            adopt(result.document, false);
+            openId = result.document.id;
+          }
           else if (result.error) issue = result.error;
         }
       } while (drainRequested);
+      if (openId !== undefined) {
+        selectTab(openId);
+        if (mode === 'read') preview.focus({ preventScroll: true, focusVisible: false });
+      }
       if (issue) feedback(issue, true);
     });
   } finally {
@@ -633,7 +724,7 @@ async function drain() {
 const openFile = () => perform(() => api().PickDocuments());
 const newFile = () => perform(async () => {
   adopt(await api().NewDocument());
-  setMode('edit');
+  await setMode('edit');
 });
 
 const tabMenu = $('tab-menu');
@@ -758,7 +849,7 @@ document.addEventListener('pointerdown', (event) => {
   if (!outline.hidden && narrow.matches && !outline.contains(event.target) && !$('outline-button').contains(event.target)) toggleOutline(false, false);
 });
 document.addEventListener('keydown', (event) => {
-  if (dialog.open || about.open || event.isComposing || view.composing) return;
+  if (dialog.open || about.open || event.isComposing || view?.composing) return;
   if (event.key === 'Escape') {
     if (formatting.isOpen()) formatting.close(true);
     else if (!tabMenu.hidden) closeTabMenu(true);
@@ -798,7 +889,14 @@ article.addEventListener('click', (event) => {
     if (heading) jumpPreview(heading.line, heading.id);
   } else if (event.isTrusted) api().OpenExternal(value);
 });
-preview.addEventListener('scroll', () => activeHeading(), { passive: true });
+let outlineFrame;
+preview.addEventListener('scroll', () => {
+  if (outlineFrame) return;
+  outlineFrame = requestAnimationFrame(() => {
+    outlineFrame = null;
+    activeHeading();
+  });
+}, { passive: true });
 for (const button of modeButtons) button.addEventListener('click', () => {
   closeToolbarMenus(true);
   setMode(button.dataset.mode);

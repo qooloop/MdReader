@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -14,20 +13,23 @@ import (
 )
 
 type App struct {
-	updates  updateState
-	mu       sync.Mutex
-	ctx      context.Context
-	docs     map[uint64]*documentSession
-	nextID   uint64
-	untitled uint64
-	pending  []string
-	closing  atomic.Bool
+	updates   updateState
+	mu        sync.Mutex
+	ctx       context.Context
+	docs      map[uint64]*documentSession
+	nextID    uint64
+	untitled  uint64
+	pending   []string
+	closing   atomic.Bool
+	previewMu sync.Mutex
+	preview   previewSnapshot
 }
 
 type documentSession struct {
-	doc      *Document
-	images   map[string]string
-	revision uint64
+	doc          *Document
+	images       map[string]string
+	revision     uint64
+	imageVersion uint64
 }
 
 type SaveResult struct {
@@ -78,6 +80,7 @@ func (a *App) OpenIncoming() *OpenResult {
 		return nil
 	}
 	path := a.pending[0]
+	a.pending[0] = ""
 	a.pending = a.pending[1:]
 	for _, session := range a.docs {
 		if session.doc.Path != "" && samePath(session.doc.Path, path) {
@@ -117,10 +120,15 @@ func (a *App) PickDocuments() error {
 }
 
 func (a *App) CloseDocuments(ids []uint64) {
+	a.previewMu.Lock()
+	defer a.previewMu.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, id := range ids {
 		delete(a.docs, id)
+		if a.preview.id == id {
+			a.preview = previewSnapshot{}
+		}
 	}
 }
 
@@ -136,6 +144,7 @@ func (a *App) Reload(id uint64) (*Document, error) {
 		return nil, err
 	}
 	session.doc, session.images = doc, nil
+	session.imageVersion++
 	return doc, nil
 }
 
@@ -194,49 +203,16 @@ func (a *App) SaveDocument(id uint64, text string, copyFile bool) (SaveResult, e
 		return SaveResult{}, fmt.Errorf("保存失败：%w", err)
 	}
 	saved := *d
-	saved.Path, saved.Name, saved.Text, saved.original = path, filepath.Base(path), text, data
+	saved.Path, saved.Name, saved.Text = path, filepath.Base(path), text
+	saved.original = documentFingerprint(data)
 	saved.Format = documentFormat(saved.newline)
 	if copyFile {
 		saved.imageRoot, _ = filepath.EvalSymlinks(filepath.Dir(path))
+		session.imageVersion++
+		session.images = nil
 	}
 	session.doc = &saved
 	return SaveResult{Document: &saved}, nil
-}
-
-func (a *App) RenderMarkdown(id, revision uint64, value string) (RenderResult, error) {
-	if len(value) > maxDocumentSize {
-		return RenderResult{}, errors.New("文档超过 16 MB，无法预览。")
-	}
-	result, images, err := renderMarkdown(value)
-	if err != nil {
-		return RenderResult{}, err
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	session := a.docs[id]
-	if session == nil {
-		return RenderResult{}, errors.New("此文档已关闭。")
-	}
-	if revision >= session.revision {
-		session.revision, session.images = revision, images
-	}
-	return result, nil
-}
-
-func (a *App) ReadImage(id, revision uint64, key string) (string, error) {
-	a.mu.Lock()
-	session := a.docs[id]
-	if session == nil || session.revision != revision || session.images[key] == "" {
-		a.mu.Unlock()
-		return "", errors.New("文档图片已失效。")
-	}
-	root, name := session.doc.imageRoot, session.images[key]
-	a.mu.Unlock()
-	mime, data, err := imageBytes(root, name)
-	if err != nil {
-		return "", err
-	}
-	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
 }
 
 func (a *App) OpenExternal(raw string) {

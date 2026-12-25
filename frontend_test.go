@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,5 +45,45 @@ func TestEmbeddedFrontend(t *testing.T) {
 				t.Fatal("missing content security policy")
 			}
 		})
+	}
+}
+
+func TestDocumentImageResponse(t *testing.T) {
+	dir := t.TempDir()
+	png, err := os.ReadFile("build/appicon.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "图.png"), png, 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "文件.md")
+	if err := os.WriteFile(path, []byte("![本地图](%E5%9B%BE.png)"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{docs: make(map[uint64]*documentSession)}
+	app.enqueue([]string{path}, "")
+	doc := app.OpenIncoming().Document
+	if _, err := app.RenderMarkdown(doc.ID, 1, PreviewRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	for key = range app.preview.images {
+		break
+	}
+	request := httptest.NewRequest(http.MethodGet, documentImagePrefix+"1/0/"+key, nil)
+	response := httptest.NewRecorder()
+	contentPolicy(http.HandlerFunc(app.serveDocumentImage)).ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "image/png" ||
+		!bytes.Equal(response.Body.Bytes(), png) {
+		t.Fatalf("original binary image not served: %d %s", response.Code, response.Header())
+	}
+	if _, err := app.Reload(doc.ID); err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	app.serveDocumentImage(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("image URL remained valid after reload: %d", response.Code)
 	}
 }

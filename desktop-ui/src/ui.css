@@ -171,6 +171,10 @@ body.wails-drop-target-active .drop-indicator { display: grid; }
 .cm-editor .cm-selectionBackground, .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--selection); }
 #preview { overflow: auto; }
 .doc { width: 100%; padding: 40px clamp(26px,4.2%,64px) 64px; font-size: 16px; line-height: 1.66; overflow-wrap: anywhere; }
+.doc.virtual-preview > .md-block {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 48px;
+}
 [data-mode="split"] .doc { padding: 25px clamp(18px,4%,44px) 50px; font-size: 15px; }
 .doc h1, .doc h2 { line-height: 1.26; padding-bottom: .30em; border-bottom: 1px solid var(--line); }
 .doc h1 { margin: 1em 0 .65em; font-size: clamp(29px,3vw,36px); letter-spacing: -.02em; }

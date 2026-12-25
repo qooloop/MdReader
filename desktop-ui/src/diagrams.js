@@ -71,54 +71,49 @@ function draw(source, theme) {
   return result;
 }
 
-export function attachDiagrams(article, scroller, theme, valid) {
-  const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      const { target } = entry;
-      observer.unobserve(target);
-      if (!valid()) continue;
-      const source = target.diagramSource;
-      const plot = target.querySelector('.mermaid-plot');
-      draw(source, theme).then(({ svg, width }) => {
-        if (!valid() || !target.isConnected) return;
-        const image = document.createElement('img');
-        image.alt = 'Mermaid 流程图';
-        image.width = width;
-        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-        plot.replaceChildren(image);
-      }).catch((reason) => {
-        if (!valid() || !target.isConnected) return;
-        const note = document.createElement('div');
-        const hint = document.createElement('p');
-        note.textContent = '此图暂未渲染';
-        hint.className = 'mermaid-hint';
-        hint.textContent = reason instanceof DiagramSourceError
-          ? reason.message : '请检查流程图语法、标签和图块大小。';
-        plot.replaceChildren(note, hint);
-        const details = document.createElement('details');
-        const summary = document.createElement('summary');
-        const code = document.createElement('pre');
-        summary.textContent = '查看源码';
-        code.textContent = source;
-        details.append(summary, code);
-        target.append(details);
-      });
-    }
-  }, { root: scroller, rootMargin: '200px' });
-  for (const code of article.querySelectorAll('pre > code.language-mermaid')) {
-    const figure = document.createElement('figure');
-    const caption = document.createElement('figcaption');
-    const plot = document.createElement('div');
-    figure.className = 'mermaid-card';
-    figure.diagramSource = code.textContent;
-    caption.textContent = 'Mermaid';
-    plot.className = 'mermaid-plot';
-    plot.tabIndex = 0;
-    plot.textContent = '正在渲染…';
-    figure.append(caption, plot);
-    code.parentElement.replaceWith(figure);
-    observer.observe(figure);
+export function prepareDiagram(code) {
+  const figure = document.createElement('figure');
+  const caption = document.createElement('figcaption');
+  const plot = document.createElement('div');
+  figure.className = 'mermaid-card';
+  figure.diagramSource = code.textContent;
+  caption.textContent = 'Mermaid';
+  plot.className = 'mermaid-plot';
+  plot.tabIndex = 0;
+  plot.textContent = '正在渲染…';
+  figure.append(caption, plot);
+  code.parentElement.replaceWith(figure);
+  return figure;
+}
+
+export async function renderDiagram(target, theme, valid) {
+  const source = target.diagramSource;
+  const plot = target.querySelector('.mermaid-plot');
+  try {
+    const { svg, width } = await draw(source, theme);
+    if (!valid()) return;
+    const image = document.createElement('img');
+    image.alt = 'Mermaid 流程图';
+    image.width = width;
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    plot.replaceChildren(image);
+    target.querySelector('details')?.remove();
+  } catch (reason) {
+    if (!valid()) return;
+    const note = document.createElement('div');
+    const hint = document.createElement('p');
+    note.textContent = '此图暂未渲染';
+    hint.className = 'mermaid-hint';
+    hint.textContent = reason instanceof DiagramSourceError
+      ? reason.message : '请检查流程图语法、标签和图块大小。';
+    plot.replaceChildren(note, hint);
+    target.querySelector('details')?.remove();
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    const code = document.createElement('pre');
+    summary.textContent = '查看源码';
+    code.textContent = source;
+    details.append(summary, code);
+    target.append(details);
   }
-  return () => observer.disconnect();
 }

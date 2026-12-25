@@ -1,20 +1,24 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"html"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
+	gmhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
@@ -26,14 +30,24 @@ type Heading struct {
 	Level int    `json:"level"`
 }
 
-type RenderResult struct {
-	HTML     string    `json:"html"`
-	Headings []Heading `json:"headings"`
+type previewBlock struct {
+	HTML  string `json:"html"`
+	Line  int    `json:"line"`
+	Table bool   `json:"table,omitempty"`
+
+	paragraph bool
+}
+
+type markdownPreview struct {
+	blocks   []previewBlock
+	headings []Heading
+	images   map[string]string
 }
 
 type markdownNodes struct {
 	list    []Heading
 	seen    map[string]bool
+	suffix  map[string]int
 	pending map[string]string
 	line    int
 	lines   []int
@@ -106,8 +120,16 @@ func (m *markdownNodes) heading(w util.BufWriter, source []byte, node ast.Node, 
 	label := headingLabel(node, source)
 	base := slug(label)
 	id := base
-	for i := 1; m.seen[id]; i++ {
-		id = fmt.Sprintf("%s-%d", base, i)
+	if m.seen[id] {
+		i := m.suffix[base] + 1
+		for {
+			id = base + "-" + strconv.Itoa(i)
+			if !m.seen[id] {
+				m.suffix[base] = i
+				break
+			}
+			i++
+		}
 	}
 	m.seen[id] = true
 	line := m.line
@@ -115,7 +137,7 @@ func (m *markdownNodes) heading(w util.BufWriter, source []byte, node ast.Node, 
 		line = sourceLine(m.lines, h.Lines().At(0).Start)
 	}
 	m.list = append(m.list, Heading{ID: id, Label: label, Line: line, Level: h.Level})
-	fmt.Fprintf(w, "<h%d id=%q data-line=%q>", h.Level, id, fmt.Sprint(line))
+	fmt.Fprintf(w, "<h%d id=%q data-line-offset=\"%d\">", h.Level, id, line-m.line)
 	return ast.WalkContinue, nil
 }
 
@@ -227,35 +249,42 @@ func firstOffset(node ast.Node) int {
 	return -1
 }
 
-func renderMarkdown(markdown string) (RenderResult, map[string]string, error) {
+var markdownParser = goldmark.New(goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(
+		parser.WithBlockParsers(util.Prioritized(mathBlockParser{}, 600)),
+		parser.WithInlineParsers(util.Prioritized(mathInlineParser{}, 300)))).Parser()
+
+func parseMarkdown(markdown string) (markdownPreview, error) {
 	source := []byte(markdown)
-	m := &markdownNodes{list: []Heading{}, seen: map[string]bool{}, pending: map[string]string{}, lines: []int{0}}
+	m := &markdownNodes{list: []Heading{}, seen: map[string]bool{}, suffix: map[string]int{}, pending: map[string]string{}, lines: []int{0}}
 	for i, b := range source {
 		if b == '\n' || (b == '\r' && (i+1 == len(source) || source[i+1] != '\n')) {
 			m.lines = append(m.lines, i+1)
 		}
 	}
-	md := goldmark.New(goldmark.WithExtensions(extension.GFM),
-		goldmark.WithParserOptions(
-			parser.WithBlockParsers(util.Prioritized(mathBlockParser{}, 600)),
-			parser.WithInlineParsers(util.Prioritized(mathInlineParser{}, 300))),
-		goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(m, 100))))
-	root := md.Parser().Parse(text.NewReader(source))
+	htmlRenderer := renderer.NewRenderer(renderer.WithNodeRenderers(
+		util.Prioritized(gmhtml.NewRenderer(), 1000),
+		util.Prioritized(extension.NewStrikethroughHTMLRenderer(), 500),
+		util.Prioritized(extension.NewTableHTMLRenderer(), 500),
+		util.Prioritized(extension.NewTaskCheckBoxHTMLRenderer(), 500),
+		util.Prioritized(m, 100)))
+	root := markdownParser.Parse(text.NewReader(source))
+	blocks := make([]previewBlock, 0)
 	var out bytes.Buffer
+	writer := bufio.NewWriter(&out)
 	m.line = 1
 	for node := root.FirstChild(); node != nil; node = node.NextSibling() {
 		if start := firstOffset(node); start >= 0 {
 			m.line = sourceLine(m.lines, start)
 		}
-		class := "md-block"
-		if node.Kind().String() == "Table" {
-			class += " table-scroll"
+		out.Reset()
+		if err := htmlRenderer.Render(writer, source, node); err != nil {
+			return markdownPreview{}, err
 		}
-		fmt.Fprintf(&out, "<div class=\"%s\" data-line=\"%d\">", class, m.line)
-		if err := md.Renderer().Render(&out, source, node); err != nil {
-			return RenderResult{}, nil, err
-		}
-		out.WriteString("</div>\n")
+		blocks = append(blocks, previewBlock{
+			HTML: out.String(), Line: m.line, Table: node.Kind() == extast.KindTable,
+			paragraph: node.Kind() == ast.KindParagraph && node.Lines().Len() == 1,
+		})
 	}
-	return RenderResult{HTML: out.String(), Headings: m.list}, m.pending, nil
+	return markdownPreview{blocks: blocks, headings: m.list, images: m.pending}, nil
 }
