@@ -68,7 +68,7 @@ func main() {
 				ctx := app.ctx
 				app.mu.Unlock()
 				if ctx != nil {
-					wruntime.WindowUnminimise(ctx)
+					// WindowShow already restores minimised windows on Windows.
 					wruntime.WindowShow(ctx)
 					wruntime.EventsEmit(ctx, "mdreader:incoming")
 				}
