@@ -2,6 +2,9 @@ Unicode true
 !define /ifndef AppName "MdReader"
 !define /ifndef InstallerOutput "bin\MdReader-Setup-x64.exe"
 !define /ifndef AppBinary "bin\MdReader.exe"
+!ifndef ProductVersion
+  !error "Provide ProductVersion via build-release.ps1."
+!endif
 Name "${AppName}"
 OutFile "${InstallerOutput}"
 RequestExecutionLevel user
@@ -9,10 +12,11 @@ RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\${AppName}"
 AllowRootDirInstall true
 SetCompressor /SOLID lzma
-VIProductVersion "0.1.0.0"
+VIProductVersion "${ProductVersion}.0"
 VIAddVersionKey /LANG=2052 "ProductName" "MdReader"
 VIAddVersionKey /LANG=2052 "FileDescription" "MdReader 安装程序"
-VIAddVersionKey /LANG=2052 "FileVersion" "0.1.0"
+VIAddVersionKey /LANG=2052 "FileVersion" "${ProductVersion}"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${ProductVersion}"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright © MdReader"
 
 !include "MUI2.nsh"
@@ -43,7 +47,10 @@ InstallDirRegKey HKCU "${UninstallKey}" "InstallLocation"
 !define MUI_ICON "windows\icon.ico"
 !define MUI_UNICON "windows\icon.ico"
 Var InstallTarget
+Var UpdatePID
+Var StagedApp
 !define MUI_DIRECTORYPAGE_TEXT_TOP "选择或输入安装位置。浏览时会自动补全 ${AppName} 子目录。"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPageForUpdate
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE SelectInstallLocation
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -52,14 +59,57 @@ Var InstallTarget
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "设置 .md 和 .markdown 的默认打开方式"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenDefaultAppsSettings
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPageForUpdate
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Function .onInit
+  SetRegView 64
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATEPID=" $UpdatePID
+  IfErrors regular_install
+  IntCmpU $UpdatePID 0 update_error update_error 0
+  ReadRegStr $InstallTarget HKCU "${UninstallKey}" "InstallLocation"
+  StrCmp $InstallTarget "" update_error
+  ReadEnvStr $0 "MDREADER_UPDATE_DIR"
+  StrCmp $0 $InstallTarget 0 update_error
+  IfFileExists "$InstallTarget\MdReader.exe" 0 update_error
+  ; If the app has already exited, OpenProcess returns ERROR_INVALID_PARAMETER (87).
+  System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $UpdatePID) p.r0 ?e'
+  Pop $1
+  StrCmp $0 0 process_exited
+  System::Call 'kernel32::WaitForSingleObject(p r0, i 30000) i.r1'
+  System::Call 'kernel32::CloseHandle(p r0)'
+  StrCmp $1 0 start_update update_error
+process_exited:
+  StrCmp $1 87 start_update update_error
+update_error:
+  MessageBox MB_OK|MB_ICONSTOP "无法更新 ${AppName}。请检查原安装目录，关闭正在运行的 ${AppName} 后重试。" /SD IDOK
+  Abort
+start_update:
+  SetAutoClose true
+  Return
+regular_install:
+  StrCpy $UpdatePID ""
   IfSilent 0 done
   Call SelectInstallLocation
+done:
+FunctionEnd
+
+Function SkipPageForUpdate
+  StrCmp $UpdatePID "" +2
+  Abort
+FunctionEnd
+
+Function .onInstSuccess
+  StrCmp $UpdatePID "" done
+  ClearErrors
+  Exec '"$INSTDIR\MdReader.exe"'
+  IfErrors 0 done
+  MessageBox MB_OK|MB_ICONINFORMATION "更新已完成。请从开始菜单重新打开 ${AppName}。"
 done:
 FunctionEnd
 
@@ -121,9 +171,24 @@ path_error:
   MessageBox MB_OK|MB_ICONSTOP "无法写入安装位置：$\r$\n$INSTDIR$\r$\n$\r$\n请选择有写入权限的文件夹。" /SD IDOK
   Abort "无法写入安装位置。"
 path_ready:
-  File /oname=MdReader.exe "${AppBinary}"
+  ClearErrors
+  GetTempFileName $StagedApp "$INSTDIR"
+  IfErrors write_error
+  File /oname=$StagedApp "${AppBinary}"
+  IfErrors write_error
   File "bin\THIRD-PARTY.txt"
+  IfErrors write_error
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  IfErrors write_error
+  ; Replace the executable only after the complete new file has been staged.
+  System::Call 'kernel32::MoveFileExW(w "$StagedApp", w "$INSTDIR\MdReader.exe", i 0x9) i.r0'
+  StrCmp $0 0 write_error write_complete
+write_error:
+  StrCmp $StagedApp "" +2
+  Delete "$StagedApp"
+  MessageBox MB_OK|MB_ICONSTOP "无法写入 ${AppName}。请关闭正在运行的程序并检查目录权限后重试。" /SD IDOK
+  Abort "无法写入程序文件。"
+write_complete:
   CreateShortcut "$SMPROGRAMS\${AppName}.lnk" "$INSTDIR\MdReader.exe"
 
   WriteRegStr HKCU "${AppClasses}" "" "Markdown 文档"
@@ -135,7 +200,7 @@ path_ready:
   !insertmacro RegisterMarkdownExtension ".markdown"
   WriteRegStr HKCU "Software\RegisteredApplications" "${AppName}" "${App}\Capabilities"
   WriteRegStr HKCU "${UninstallKey}" "DisplayName" "${AppName}"
-  WriteRegStr HKCU "${UninstallKey}" "DisplayVersion" "0.1.0"
+  WriteRegStr HKCU "${UninstallKey}" "DisplayVersion" "${ProductVersion}"
   WriteRegStr HKCU "${UninstallKey}" "DisplayIcon" "$INSTDIR\MdReader.exe"
   WriteRegStr HKCU "${UninstallKey}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UninstallKey}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'

@@ -15,6 +15,8 @@ MdReader 是一款 Windows 11 x64 桌面应用，用于离线阅读和编辑本�
 
 运行需要 Microsoft Edge WebView2。安装包和便携版生成在 `build/bin/`。从源码构建需要 Go 1.26+、Node.js、npm、Wails 和 NSIS，在项目根目录运行 `.\build-release.ps1`。
 
+点击右下角版本号可打开「关于」，从 GitHub 检查和下载正式版。安装版可在应用内选择「安装并重启」，便携版可打开下载目录并替换 EXE。
+
 ## 界面截图
 
 | 阅读模式 |

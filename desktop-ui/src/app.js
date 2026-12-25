@@ -8,6 +8,7 @@ import { installFormatToolbar } from './format-toolbar.js';
 import { installScrollbars, installSeparator } from './layout.js';
 import { renderMath } from './math.js';
 import { installAppearance } from './appearance.js';
+import { installAbout } from './about.js';
 
 const $ = (id) => document.getElementById(id);
 const api = () => window.go.main.App;
@@ -17,6 +18,7 @@ const article = $('article');
 const outline = $('outline');
 const format = $('format');
 const dialog = $('prompt');
+const about = $('about');
 const narrow = matchMedia('(max-width: 850px)');
 const modeButtons = [...document.querySelectorAll('#view-menu button')];
 const modeNames = { read: '阅读', split: '分栏', edit: '编辑' };
@@ -33,6 +35,7 @@ const paths = {
   ol: 'M8 5h9M8 10h9M8 15h9M3 5V2.5l-1 .5m0 5c2-1 3 1 1.5 2l-1.5 1h3m-3 2.7h3l-1.4 1.2c2.2-.2 1.9 2.2-1.5 2.2',
   rule: 'M3 10h14', table: 'M3 4h14v12H3zM3 8h14M3 12h14M10 8v8',
   more: 'M4.5 10h.1m5.35 0h.1m5.35 0h.1', sheet: 'M5 2.5h6.5L15 6v11H5zM11.5 2.5V6H15M8 9h4m-4 3h4',
+  info: 'M17.5 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0zM10 9.5V14m0-8h.01',
   minimize: 'M5 10h10', maximize: 'M5 5h10v10H5z',
   restore: 'M7.5 5v-1h8.5v8.5h-1M4 7.5h8.5V16H4z', close: 'm5 5 10 10m0-10L5 15',
   undo: 'm7 4-4 4 4 4M3 8h9a4 4 0 0 1 0 8H9',
@@ -755,7 +758,7 @@ document.addEventListener('pointerdown', (event) => {
   if (!outline.hidden && narrow.matches && !outline.contains(event.target) && !$('outline-button').contains(event.target)) toggleOutline(false, false);
 });
 document.addEventListener('keydown', (event) => {
-  if (dialog.open || event.isComposing || view.composing) return;
+  if (dialog.open || about.open || event.isComposing || view.composing) return;
   if (event.key === 'Escape') {
     if (formatting.isOpen()) formatting.close(true);
     else if (!tabMenu.hidden) closeTabMenu(true);
@@ -810,10 +813,27 @@ $('outline-button').addEventListener('click', () => toggleOutline(outline.hidden
 
 if (window.runtime && window.go?.main?.App) {
   const runtime = window.runtime;
-  const closeWindow = () => perform(async () => {
+  const confirmClose = async () => {
     closeTabMenu();
-    for (const tab of tabs.values()) if (!await mayDiscard(tab)) return;
-    await api().CloseWindow();
+    for (const tab of tabs.values()) if (!await mayDiscard(tab)) return false;
+    return true;
+  };
+  const closeWindow = () => perform(async () => {
+    about.close();
+    if (await confirmClose()) await api().CloseWindow();
+  });
+  installAbout($, api(), runtime, async () => {
+    let failure;
+    let started = false;
+    await perform(async () => {
+      if (!await confirmClose()) return;
+      try {
+        await api().InstallUpdate();
+        started = true;
+      } catch (reason) { failure = reason; }
+    });
+    if (failure) throw failure;
+    return started;
   });
   const maximize = $('window-maximize');
   const toggleMaximized = () => runtime.WindowToggleMaximise();

@@ -212,7 +212,10 @@ body.wails-drop-target-active .drop-indicator { display: grid; }
 .status-bar { grid-row: 4; display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 29px; padding: 4px 13px; border-top: 1px solid var(--line); background: var(--top); color: var(--muted); font-size: 12px; }
 #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #status[data-error] { color: var(--warning); }
-.status-bar > span:last-child { white-space: nowrap; }
+.status-tools { display: flex; align-items: center; gap: 10px; white-space: nowrap; min-width: 0; }
+.status-tools > span { overflow: hidden; text-overflow: ellipsis; }
+#about-button { padding: 1px 5px; gap: 4px; flex: none; }
+#about-button .icon { width: 12px; height: 12px; }
 #position:not(:empty)::after { content: "　·　"; }
 kbd { font: inherit; }
 dialog { width: min(430px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--text); padding: 18px; box-shadow: 0 10px 36px #0003; }
@@ -220,6 +223,15 @@ dialog::backdrop { background: #0005; }
 dialog h2 { margin: 0; font-size: 17px; }
 dialog p { margin: 10px 0 17px; overflow-wrap: anywhere; }
 dialog form { display: flex; gap: 6px; justify-content: end; }
+.about-header { display: flex; align-items: center; gap: 10px; }
+.about-header > form { align-self: start; margin-inline-start: auto; }
+#about-version { color: var(--muted); font-size: 12px; }
+#update-status { margin-block: 16px 10px; }
+#update-status[data-error] { color: var(--warning); }
+#update-notes { max-height: 140px; margin-block: 0 12px; padding: 8px 10px; overflow: auto; white-space: pre-wrap; border: 1px solid var(--line); border-radius: 7px; background: var(--format); color: var(--muted); }
+#update-progress { display: block; width: 100%; height: 8px; margin-bottom: 12px; accent-color: var(--edge); }
+.about-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 6px; }
+#release-page { margin-inline-end: auto; }
 @media (max-width: 850px) {
   .workspace:has(#outline:not([hidden])) { grid-template-columns: minmax(0,1fr); }
   #outline { position: absolute; z-index: 2; inset: 0 auto 0 0; width: min(230px,84vw); box-shadow: 6px 0 20px #0002; }

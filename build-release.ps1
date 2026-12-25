@@ -7,6 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
+  $productVersion = (Get-Content -Raw -LiteralPath 'wails.json' | ConvertFrom-Json).info.productVersion
+  if ($productVersion -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Expected a three-part release version in wails.json.' }
   # The UI uses Wails' injected window.go API directly.
   & $Wails build -platform windows/amd64 -webview2 error -trimpath -skipbindings
   if ($LASTEXITCODE -ne 0) { throw 'Wails build failed.' }
@@ -26,7 +28,7 @@ try {
   }
   $notices -join "`n`n" | Set-Content -LiteralPath 'build/bin/THIRD-PARTY.txt' -Encoding UTF8
   if (-not $SkipInstaller) {
-    & $MakeNsis /INPUTCHARSET UTF8 'build/installer.nsi'
+    & $MakeNsis "/DProductVersion=$productVersion" /INPUTCHARSET UTF8 'build/installer.nsi'
     if ($LASTEXITCODE -ne 0) { throw 'NSIS build failed.' }
   }
 } finally {

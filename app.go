@@ -14,6 +14,7 @@ import (
 )
 
 type App struct {
+	updates  updateState
 	mu       sync.Mutex
 	ctx      context.Context
 	docs     map[uint64]*documentSession
