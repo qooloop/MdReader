@@ -28,8 +28,18 @@ type Document struct {
 	original  []byte
 	bom       bool
 	newline   string
-	mixed     bool
 	imageRoot string
+}
+
+func documentFormat(newline string) string {
+	switch newline {
+	case "\r\n":
+		return "UTF-8 · CRLF"
+	case "\r":
+		return "UTF-8 · CR"
+	default:
+		return "UTF-8 · LF"
+	}
 }
 
 func readLimited(file *os.File, size int64) ([]byte, error) {
@@ -77,34 +87,28 @@ func loadDocument(path string, id uint64) (*Document, error) {
 	}
 	text := string(content)
 	crlf := strings.Count(text, "\r\n")
-	lf := strings.Count(text, "\n")
+	lf := strings.Count(text, "\n") - crlf
 	cr := strings.Count(text, "\r") - crlf
+	// Use the most common line ending for writes, with LF as the tie-breaker.
 	sep := "\n"
-	format := "LF"
 	switch {
-	case lf != 0 && cr == 0 && crlf == lf:
-		sep, format = "\r\n", "CRLF"
-	case lf == 0 && cr > 0:
-		sep, format = "\r", "CR"
+	case crlf > lf && crlf > cr:
+		sep = "\r\n"
+	case cr > lf && cr > crlf:
+		sep = "\r"
 	}
-	mixed := (crlf > 0 && lf != crlf) || (cr > 0 && lf > 0)
-	if mixed {
-		format = "混合换行"
+	format := documentFormat(sep)
+	if crlf > 0 && lf+cr > 0 || lf > 0 && cr > 0 {
+		format = "UTF-8 · 混合换行"
 	}
 	root, _ := filepath.EvalSymlinks(filepath.Dir(path))
 	return &Document{
 		ID: id, Name: filepath.Base(path), Path: path, Text: strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text),
-		Format: "UTF-8 · " + format, original: raw, bom: len(content) != len(raw), newline: sep, mixed: mixed, imageRoot: root,
+		Format: format, original: raw, bom: len(content) != len(raw), newline: sep, imageRoot: root,
 	}, nil
 }
 
 func (d *Document) encode(text string) ([]byte, error) {
-	if text == d.Text {
-		return d.original, nil
-	}
-	if d.mixed {
-		return nil, errors.New("此文档包含混合换行。首版可阅读和编辑预览，修改后暂不能保存，以免改变原有换行。")
-	}
 	content := strings.ReplaceAll(text, "\n", d.newline)
 	if d.bom {
 		content = "\ufeff" + content

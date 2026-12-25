@@ -194,6 +194,7 @@ func (a *App) SaveDocument(id uint64, text string, copyFile bool) (SaveResult, e
 	}
 	saved := *d
 	saved.Path, saved.Name, saved.Text, saved.original = path, filepath.Base(path), text, data
+	saved.Format = documentFormat(saved.newline)
 	if copyFile {
 		saved.imageRoot, _ = filepath.EvalSymlinks(filepath.Dir(path))
 	}

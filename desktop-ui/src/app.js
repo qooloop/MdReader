@@ -544,13 +544,14 @@ async function save(copy = false, tab = tabs.get(current?.id)) {
     }
     if (!result.document) return false;
     const pathChanged = tab.doc.path !== result.document.path;
+    const formatChanged = tab.doc.format !== result.document.format;
     tab.doc = result.document;
     if (current?.id === tab.doc.id) {
       current = tab.doc;
       if (pathChanged) invalidate();
     }
     updateTabTitle(tab);
-    feedback();
+    feedback(formatChanged ? '已保存，已统一换行格式' : '');
     return !dirty(tab);
   } catch (reason) {
     feedback(errorText(reason), true);

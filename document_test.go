@@ -35,22 +35,56 @@ func TestEncodingAndConflict(t *testing.T) {
 	}
 }
 
-func TestMixedAndInvalidEncoding(t *testing.T) {
+func TestSaveMixedLineEndings(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, edited, expected string
+	}{
+		{"LF", "# 一\r\n\n二\n", "# 一\n\n修改\n", "# 一\n\n修改\n"},
+		{"CRLF", "\ufeff# 一\r\n\r\n二\n", "# 一\n\n修改\n", "\ufeff# 一\r\n\r\n修改\r\n"},
+		{"CR", "# 一\r二\r三\n", "# 一\n修改\n三\n", "# 一\r修改\r三\r"},
+		{"tie", "# 一\r\n二\r三", "# 一\n修改\n三", "# 一\n修改\n三"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "混合换行.md")
+			if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			app := &App{docs: make(map[uint64]*documentSession)}
+			app.enqueue([]string{path}, "")
+			opened := app.OpenIncoming()
+			if opened == nil || opened.Document == nil || opened.Document.Format != "UTF-8 · 混合换行" {
+				t.Fatalf("mixed line endings not identified: %+v", opened)
+			}
+			doc := opened.Document
+			if _, err := app.SaveDocument(doc.ID, doc.Text, false); err != nil {
+				t.Fatal(err)
+			}
+			if actual, err := os.ReadFile(path); err != nil || string(actual) != tc.raw {
+				t.Fatalf("unchanged save rewrote the file: %q, %v", actual, err)
+			}
+			if copyData, err := doc.encode(doc.Text); err != nil || strings.TrimPrefix(string(copyData), "\ufeff") != strings.ReplaceAll(doc.Text, "\n", doc.newline) {
+				t.Fatalf("encoding an unedited copy failed: %q, %v", copyData, err)
+			}
+			result, err := app.SaveDocument(doc.ID, tc.edited, false)
+			if err != nil || result.Document == nil || result.Document.Format == doc.Format {
+				t.Fatalf("saving mixed line endings failed: %+v, %v", result, err)
+			}
+			if actual, err := os.ReadFile(path); err != nil || string(actual) != tc.expected {
+				t.Fatalf("saved bytes: %q, want %q, error %v", actual, tc.expected, err)
+			}
+			reopened, err := loadDocument(path, doc.ID)
+			if err != nil || result.Document.Format != reopened.Format || reopened.Text != tc.edited {
+				t.Fatalf("saved format or content did not match on reopen: %+v, %v", reopened, err)
+			}
+			if _, err := app.SaveDocument(doc.ID, tc.edited+"再修改", false); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestInvalidEncoding(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "file.md")
-	raw := []byte("# 一\r\n\n二\n")
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	d, err := loadDocument(path, 1)
-	if err != nil || !d.mixed {
-		t.Fatalf("mixed newline not identified: %v", err)
-	}
-	if same, err := d.encode(d.Text); !bytes.Equal(same, raw) || err != nil {
-		t.Fatal("mixed source was normalized on no-op")
-	}
-	if _, err := d.encode(d.Text + "修改"); err == nil {
-		t.Fatal("mixed edited text was silently normalized")
-	}
 	if err := os.WriteFile(path, []byte{0xff, 0xfe, 0x00}, 0600); err != nil {
 		t.Fatal(err)
 	}
